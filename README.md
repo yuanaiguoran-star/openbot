@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="openbot.png" alt="OpenBot" />
+  <img src="openbot.png" alt="OpenBot" width="600" />
 </p>
 
 <h1 align="center">OpenBot 🛠️</h1>
