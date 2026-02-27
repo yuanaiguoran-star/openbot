@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="openbot.png" alt="OpenBot" width="200" />
+  <img src="openbot.png" alt="OpenBot" />
 </p>
 
-<!-- <h1 align="center">OpenBot </h1> -->
+<h1 align="center">OpenBot 🛠️</h1>
 
 <p align="center">
   <strong>Open minds. Open bots. Open future. 100% Rust. 100% Agnostic.</strong>
