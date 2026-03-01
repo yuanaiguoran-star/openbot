@@ -23,6 +23,25 @@ use std::sync::Arc;
 /// Maximum characters per injected workspace file (matches `OpenClaw` default).
 const BOOTSTRAP_MAX_CHARS: usize = 20_000;
 
+fn truncate_at_char_boundary(input: &str, max_chars: usize) -> (&str, bool) {
+    if max_chars == 0 {
+        return ("", !input.is_empty());
+    }
+    match input.char_indices().nth(max_chars) {
+        Some((idx, _)) => (&input[..idx], true),
+        None => (input, false),
+    }
+}
+
+fn preview_text(input: &str, max_chars: usize) -> String {
+    let (prefix, truncated) = truncate_at_char_boundary(input, max_chars);
+    if truncated {
+        format!("{prefix}...")
+    } else {
+        prefix.to_string()
+    }
+}
+
 /// Load workspace identity files and build a system prompt.
 ///
 /// Follows the `OpenClaw` framework structure:
@@ -81,6 +100,10 @@ pub fn build_system_prompt(
             let _ = writeln!(prompt, "  </skill>");
         }
         prompt.push_str("</available_skills>\n\n");
+
+        for skill in skills {
+            inject_skill_content(&mut prompt, workspace_dir, skill);
+        }
     }
 
     // ── 4. Workspace ────────────────────────────────────────────
@@ -159,6 +182,44 @@ fn inject_workspace_file(prompt: &mut String, workspace_dir: &std::path::Path, f
         Err(_) => {
             // Missing-file marker (matches OpenClaw behavior)
             let _ = writeln!(prompt, "### {filename}\n\n[File not found: {filename}]\n");
+        }
+    }
+}
+
+fn inject_skill_content(prompt: &mut String, workspace_dir: &std::path::Path, skill: &crate::skills::Skill) {
+    use std::fmt::Write;
+
+    let skill_dir = workspace_dir.join("skills").join(&skill.name);
+    let md_path = skill_dir.join("SKILL.md");
+    if let Ok(content) = std::fs::read_to_string(&md_path) {
+        let trimmed = content.trim();
+        if !trimmed.is_empty() {
+            let _ = writeln!(prompt, "## Skill Instructions ({})\n", skill.name);
+            let (prefix, truncated) = truncate_at_char_boundary(trimmed, 4000);
+            prompt.push_str(prefix);
+            if truncated {
+                let _ = writeln!(prompt, "\n\n[... skill instructions truncated]");
+            } else {
+                prompt.push_str("\n\n");
+            }
+        }
+    }
+
+    for data_file in &["class_schedule.csv", "room_locator.csv", "building_map_notes.md"] {
+        let path = skill_dir.join(data_file);
+        if let Ok(file_content) = std::fs::read_to_string(&path) {
+            let trimmed = file_content.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let _ = writeln!(prompt, "## Skill Data ({}/{})\n", skill.name, data_file);
+            let (prefix, truncated) = truncate_at_char_boundary(trimmed, 2000);
+            prompt.push_str(prefix);
+            if truncated {
+                let _ = writeln!(prompt, "\n\n[... skill data truncated]");
+            } else {
+                prompt.push_str("\n\n");
+            }
         }
     }
 }
@@ -310,11 +371,7 @@ pub async fn start_channels(config: Config) -> Result<()> {
             "  💬 [{}] from {}: {}",
             msg.channel,
             msg.sender,
-            if msg.content.len() > 80 {
-                format!("{}...", &msg.content[..80])
-            } else {
-                msg.content.clone()
-            }
+            preview_text(&msg.content, 80)
         );
 
         // Auto-save to memory
@@ -331,14 +388,7 @@ pub async fn start_channels(config: Config) -> Result<()> {
         // Call the LLM with system prompt (identity + soul + tools)
         match provider.chat_with_system(Some(&system_prompt), &msg.content, &model, temperature).await {
             Ok(response) => {
-                println!(
-                    "  🤖 Reply: {}",
-                    if response.len() > 80 {
-                        format!("{}...", &response[..80])
-                    } else {
-                        response.clone()
-                    }
-                );
+                println!("  🤖 Reply: {}", preview_text(&response, 80));
                 // Find the channel that sent this message and reply
                 for ch in &channels {
                     if ch.name() == msg.channel {
